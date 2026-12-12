@@ -9,7 +9,6 @@
 화면을 열어 평문 JSON으로 오는 응답만 읽는다.
 """
 import asyncio
-import re
 import sys
 from pathlib import Path
 
@@ -22,8 +21,9 @@ REPORT_FORMS = [
     "환자안전 사례 성찰보고서",
     "의료윤리 사례 성찰보고서",
 ]
-REPORT_MENU = ["포트폴리오", "보고서", "임상실습 활동성과", "임상실습 활동성과 보고서"]
-PLAN_MENU = ["포트폴리오", "기본프로필", "학업계획 및 성찰보고서"]
+# 왼쪽 메뉴 링크의 id가 곧 화면 번호다(#_번호). 화면 안 요소 id에는 tabPgm번호가 붙는다.
+REPORT_PGM = "000000000000263"  # 임상실습 활동성과 보고서
+PLAN_PGM = "000000000000256"  # 학업계획 및 성찰보고서
 
 _ctx = None
 _lock = asyncio.Lock()
@@ -76,8 +76,8 @@ async def _page():
     return page
 
 
-async def _open(page, menu):
-    """왼쪽 메뉴를 차례로 눌러 화면을 열고, 그동안 온 조회 응답을 모은다."""
+async def _open(page, pgm):
+    """메뉴 링크를 눌러 화면을 열고, 그동안 온 조회 응답을 모은다."""
     got = []
 
     async def on_response(resp):
@@ -90,10 +90,10 @@ async def _open(page, menu):
                 got.append(data)
 
     page.on("response", on_response)
-    for name in menu:
-        # 최상위 메뉴는 글자 앞에 아이콘 이름(crop_free 등)이 붙는다.
-        pat = re.compile(rf"^\s*(?:[a-z_]+\s+)?{re.escape(name)}\s*$")
-        await page.locator("[role=menuitem]").filter(has_text=pat).first.click()
+    link = page.locator(f"#_{pgm}")
+    await link.wait_for(state="attached")  # 메뉴는 화면보다 몇 초 늦게 그려진다
+    # 접힌 하위 메뉴는 보이지 않아 일반 클릭이 안 되므로 DOM 클릭을 쓴다.
+    await link.evaluate("e => e.click()")
     await page.wait_for_timeout(3000)
     return got
 
@@ -110,14 +110,14 @@ async def _status():
 async def _list_reports(year=None, term="2학기"):
     async with _lock:
         page = await _page()
-        got = await _open(page, REPORT_MENU)
+        got = await _open(page, REPORT_PGM)
         del got[:]  # 화면이 열리며 자동 조회된 것은 버리고 조건을 맞춰 다시 조회
         if year:
-            box = page.locator('input[id$="SCH_SYEAR___input"]')
+            box = page.locator(f'input[id$="{REPORT_PGM}_body_SCH_SYEAR___input"]')
             await box.fill(str(year))
             await box.press("Tab")
-        await page.locator('select[id$="SCH_TERM_GCD"]').select_option(label=term)
-        await page.locator('input[id$="udcSearchBtn"]:visible').click()
+        await page.locator(f'select[id$="{REPORT_PGM}_body_SCH_TERM_GCD"]').select_option(label=term)
+        await page.locator(f'input[id*="{REPORT_PGM}_body"][id$="udcSearchBtn"]').click()
         await page.wait_for_timeout(2500)
         rows = next((d for d in reversed(got) if d and "FORM_ITEM_NM" in d[0]), [])
         return normalize_reports(rows)
@@ -126,7 +126,7 @@ async def _list_reports(year=None, term="2학기"):
 async def _get_study_plan():
     async with _lock:
         page = await _page()
-        got = await _open(page, PLAN_MENU)
+        got = await _open(page, PLAN_PGM)
         # shortcut: 응답 행을 가공 없이 돌려준다. 값이 채워진 응답을 아직 못 봐서
         # 열 이름을 모른다. 한 번 저장한 뒤 응답을 보고 normalize 함수를 붙일 것.
         return [d for d in got if d]
@@ -176,9 +176,6 @@ def selftest():
     assert reps[1]["score"] == "90" and reps[1]["feedback"] == "좋음"
     assert missing_forms(reps) == REPORT_FORMS[1:4]
     assert missing_forms([]) == REPORT_FORMS
-    pat = re.compile(rf"^\s*(?:[a-z_]+\s+)?{re.escape('보고서')}\s*$")
-    assert pat.match("보고서") and pat.match("crop_free 보고서")
-    assert not pat.match("임상실습 활동성과 보고서")
     print("selftest ok")
 
 
