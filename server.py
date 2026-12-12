@@ -57,6 +57,8 @@ def missing_forms(reports):
 async def _page():
     """메인 화면을 새로 연다. 로그인돼 있지 않으면 예외."""
     global _ctx
+    if _ctx is not None and not _ctx.pages:  # 사용자가 창을 닫았으면 다시 띄운다
+        _ctx = None
     if _ctx is None:
         from playwright.async_api import async_playwright
 
@@ -190,12 +192,14 @@ if __name__ == "__main__":
         asyncio.run(once())
     elif "--reports" in sys.argv:  # 창에서 로그인하기를 3분까지 기다렸다가 실제 조회 확인
         async def live():
-            out = "로그인 대기 시간 초과"
-            for _ in range(36):
-                if (await _status())["logged_in"]:
-                    out = await _list_reports()
-                    break
-                await asyncio.sleep(5)
+            try:
+                await _page()
+            except RuntimeError:
+                # 새로고침하면 입력 중인 로그인이 지워지므로 비밀번호 칸이 사라지기만 기다린다.
+                print("크롬 창에서 로그인하세요 (3분 대기)", flush=True)
+                await _ctx.pages[0].locator("input[type=password]").first.wait_for(
+                    state="hidden", timeout=180_000)
+            out = await _list_reports()
             print(out, flush=True)
             await _ctx.close()
         asyncio.run(live())
