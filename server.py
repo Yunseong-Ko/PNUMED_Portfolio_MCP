@@ -49,6 +49,12 @@ def normalize_reports(rows):
     ]
 
 
+def pick_report_list(responses):
+    """조회 한 번에 응답이 여러 개 온다. 양식 칸 정의에도 FORM_ITEM_NM이 있어서
+    학기 열(TERM_GCD_NM)이 있는 것만 보고서 목록으로 본다."""
+    return next((d for d in reversed(responses) if d and "TERM_GCD_NM" in d[0]), [])
+
+
 def missing_forms(reports):
     done = {r["form"] for r in reports}
     return [f for f in REPORT_FORMS if f not in done]
@@ -119,8 +125,7 @@ async def _list_reports(year=None, term="2학기"):
         await page.locator(f'select[id$="{REPORT_PGM}_body_SCH_TERM_GCD"]').select_option(label=term)
         await page.locator(f'input[id*="{REPORT_PGM}_body"][id$="udcSearchBtn"]').click()
         await page.wait_for_timeout(2500)
-        rows = next((d for d in reversed(got) if d and "FORM_ITEM_NM" in d[0]), [])
-        return normalize_reports(rows)
+        return normalize_reports(pick_report_list(got))
 
 
 async def _get_study_plan():
@@ -176,6 +181,9 @@ def selftest():
     assert reps[1]["score"] == "90" and reps[1]["feedback"] == "좋음"
     assert missing_forms(reps) == REPORT_FORMS[1:4]
     assert missing_forms([]) == REPORT_FORMS
+    field_defs = [{"FORM_ITEM_NM": "실습기간", "SYEAR": "2026", "REPORT_NO": 1}]
+    assert pick_report_list([rows, field_defs]) == rows  # 실제로 났던 오류
+    assert pick_report_list([field_defs]) == [] and pick_report_list([[], rows]) == rows
     print("selftest ok")
 
 
